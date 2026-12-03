@@ -298,7 +298,7 @@ export async function attachReleaseArtifact(
 
 export async function verifyRecordedReleaseArtifact(
   value: unknown, repository: string, expectedDigest: string | undefined,
-  verify: (scope: ArtifactScope) => Promise<VerifiedGitHubArtifact>,
+  verify: (scope: ArtifactScope, prefer?: (candidate: VerifiedGitHubArtifact) => boolean) => Promise<VerifiedGitHubArtifact>,
 ): Promise<VerifiedGitHubArtifact> {
   const envelope = verifiedEnvelope(value, expectedDigest);
   if (!envelope) throw new Error('Packet digest or version check failed.');
@@ -307,10 +307,11 @@ export async function verifyRecordedReleaseArtifact(
   const recorded = (Array.isArray(envelope.packet.artifacts) ? envelope.packet.artifacts as PacketArtifact[] : [])
     .filter(artifact => artifact.repository === repository.toLowerCase());
   if (!scope || !recorded.length) throw new Error('No artifact is recorded for this repository in the packet.');
-  const verified = await verify(scope);
-  if (!matchesGitHubArtifactScope(verified, scope) || !recorded.some(artifact =>
-    artifact.sha256 === verified.sha256 && artifact.artifactName === verified.artifactName &&
-    artifact.issuer === verified.issuer && artifact.signerWorkflow === verified.signerWorkflow)) {
+  const isRecorded = (candidate: VerifiedGitHubArtifact) => recorded.some(artifact =>
+    artifact.sha256 === candidate.sha256 && artifact.artifactName === candidate.artifactName &&
+    artifact.issuer === candidate.issuer && artifact.signerWorkflow === candidate.signerWorkflow);
+  const verified = await verify(scope, isRecorded);
+  if (!matchesGitHubArtifactScope(verified, scope) || !isRecorded(verified)) {
     throw new Error('The verified artifact or issuer does not match the recorded provenance.');
   }
   return verified;

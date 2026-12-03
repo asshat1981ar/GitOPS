@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { GitHub, loadReview } from './github.ts';
-import { verifyGitHubArtifact } from './artifact-provenance.ts';
+import { verifyGitHubArtifact, type VerifiedGitHubArtifact } from './artifact-provenance.ts';
 import { loadPullReviewDecisions, loadReleaseRecheck } from './pull-review-decisions.ts';
 import { attachReleaseArtifact, collectReleasePacket, recheckReleasePacket, verifyRecordedReleaseArtifact, verifyReleasePacket } from './release-packet.ts';
 
@@ -39,7 +39,8 @@ try {
     const value: unknown = JSON.parse(await readFile(first, 'utf8'));
     const run = command === 'attach-artifact' ? attachReleaseArtifact : verifyRecordedReleaseArtifact;
     const result = await run(value, repository, expected,
-      scope => verifyGitHubArtifact(artifact, scope, options.get('--bundle')));
+      (scope, prefer?: (candidate: VerifiedGitHubArtifact) => boolean) =>
+        verifyGitHubArtifact(artifact, scope, options.get('--bundle'), undefined, prefer));
     console.log(JSON.stringify(result, null, 2));
   } else if (command === 'verify' && first && remaining.length <= 1) {
     const value: unknown = JSON.parse(await readFile(first, 'utf8'));

@@ -173,7 +173,16 @@ async function branchRequirements(client: GitHub, repo: string, ref: string): Pr
     for (const item of classic.checks ?? []) {
       requirements.push({ name: item.context, appId: item.app_id && item.app_id > 0 ? item.app_id : null });
     }
-    if (classic.contexts?.length || classic.checks?.length) strict.push(classic.strict);
+    if (classic.contexts?.length || classic.checks?.length) {
+      let classicStrict = classic.strict;
+      if (classicStrict === undefined) {
+        // The branch summary omits strictness; the status-check protection endpoint reports it.
+        // Tokens without admin read access get an error here, which leaves the policy unknown.
+        classicStrict = await client.get<{ strict?: unknown }>(`${repo}/branches/${branch}/protection/required_status_checks`)
+          .then(value => typeof value.strict === 'boolean' ? value.strict : undefined, () => undefined);
+      }
+      strict.push(classicStrict);
+    }
   }
   return {
     requirements: [...new Map(requirements.map(item => [JSON.stringify([item.name, item.appId]), item])).values()],

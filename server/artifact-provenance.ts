@@ -73,6 +73,7 @@ async function hashArtifact(path: string): Promise<string> {
 
 export async function verifyGitHubArtifact(
   file: string, scope: ArtifactScope, bundle?: string, run = runGitHubCli,
+  prefer?: (candidate: VerifiedGitHubArtifact) => boolean,
 ): Promise<VerifiedGitHubArtifact> {
   const { repository, sourceRevision } = scope;
   if (!validRepository(repository) || repository !== repository.toLowerCase() || !revisionPattern.test(sourceRevision)) {
@@ -122,10 +123,13 @@ export async function verifyGitHubArtifact(
       if (matchesGitHubArtifactScope(evidence, scope)) matches.push(evidence);
     }
   }
-  const [match] = matches.sort((a, b) => {
+  matches.sort((a, b) => {
     if (a.signerWorkflow !== b.signerWorkflow) return a.signerWorkflow < b.signerWorkflow ? -1 : 1;
     return a.artifactName < b.artifactName ? -1 : Number(a.artifactName !== b.artifactName);
   });
+  // Recorded-artifact checks pass `prefer` so a later attestation from another workflow
+  // cannot hide the one the packet recorded. Initial attachment keeps the first sorted match.
+  const match = (prefer && matches.find(prefer)) || matches[0];
   if (!match) throw new ArtifactVerificationError('No verified attestation matches the artifact SHA-256, GitHub issuer, and packet source revision.');
   return match;
 }

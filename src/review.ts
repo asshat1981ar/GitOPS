@@ -84,23 +84,72 @@ export function groupChecks(checks: Check[], sha: string): Check[][] {
 }
 
 function visibleProse(body: string): string {
-  return body.replace(/<!--[\s\S]*?(?:-->|$)/g, '').replace(
-    /^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[`~]*[ \t]*$|^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*$/gm,
-    '',
-  );
+  // Scan line by line so fenced code stays literal: an HTML comment opener inside a fence
+  // must not hide prose after the fence, and a fence marker inside a comment is not a fence.
+  const out: string[] = [];
+  let fence: { char: string; length: number } | null = null;
+  let inComment = false;
+  for (const line of body.split('\n')) {
+    if (fence) {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (close && close[1][0] === fence.char && close[1].length >= fence.length) fence = null;
+      continue;
+    }
+    let rest = line;
+    if (inComment) {
+      const end = rest.indexOf('-->');
+      if (end === -1) continue;
+      inComment = false;
+      rest = rest.slice(end + 3);
+    } else {
+      const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+      if (open && !(open[1][0] === '`' && line.slice(open[0].length).includes('`'))) {
+        fence = { char: open[1][0], length: open[1].length };
+        continue;
+      }
+    }
+    let kept = '';
+    for (;;) {
+      const start = rest.indexOf('<!--');
+      if (start === -1) { kept += rest; break; }
+      kept += rest.slice(0, start);
+      const end = rest.indexOf('-->', start + 4);
+      if (end === -1) { inComment = true; break; }
+      rest = rest.slice(end + 3);
+    }
+    out.push(kept);
+  }
+  return out.join('\n');
 }
 
 export function manualChecks(body: string): string[] {
   let verificationLevel = 0;
   const items = new Set<string>();
+  // Track list context so a four-space indented checkbox nested in a list still counts,
+  // while the same line after a blank line outside a list is an indented code block.
+  let inList = false;
+  let inCode = false;
+  let previousBlank = true;
   for (const line of visibleProse(body).split('\n')) {
+    if (!line.trim()) { previousBlank = true; continue; }
+    const wasBlank = previousBlank;
+    previousBlank = false;
+    const indented = /^(?: {4}|\t)/.test(line);
+    inCode = indented && !inList && (inCode || wasBlank);
+    if (inCode) continue;
+    const listItem = /^\s*(?:[-*+]|\d{1,9}[.)])\s/.test(line);
     const heading = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
     if (heading) {
+      inList = false;
       const level = heading[1].length;
       if (verificationLevel && level <= verificationLevel) verificationLevel = 0;
       if (/^(verification|test plan|validation|manual (?:checks|review)|not locally runnable)$/i.test(heading[2])) {
         verificationLevel ||= level;
       }
+    } else if (listItem) {
+      inList = true;
+    } else if (wasBlank && !/^ {2}/.test(line)) {
+      inList = false;
     }
     const task = /^\s*[-*+]\s+\[ \]\s+(.+)$/.exec(line);
     if (verificationLevel && task) items.add(task[1].trim());
@@ -122,8 +171,12 @@ export function requiredCheckEvidence(review: Pick<Review, 'required' | 'checks'
     const matching = named.filter(check => requirement.appId === null || check.appId === requirement.appId);
     const states = new Set(matching.map(check => check.state));
     const unidentifiedSource = requirement.appId !== null && named.some(check => check.appId === undefined);
-    const state = states.size > 1 ? 'Conflicting results' : states.values().next().value ??
-      (coverage && !unidentifiedSource ? 'Missing' : 'Unavailable');
+    const known = states.values().next().value;
+    // A pass seen in one source cannot rule out a same-name failure in a source that was
+    // unavailable, so report incomplete evidence instead of Passed. Known failures stay.
+    const state = states.size > 1 ? 'Conflicting results'
+      : known === 'Passed' && !coverage ? 'Unavailable'
+      : known ?? (coverage && !unidentifiedSource ? 'Missing' : 'Unavailable');
     return { requirement, state };
   });
 }

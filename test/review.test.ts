@@ -274,3 +274,42 @@ test('release recheck reads paginated branch rules independently of current chec
   assert.match(partial.branchCheckPolicyIssue ?? '', /requirements unavailable/);
   assert.equal(partial.checksDigest, available.checksDigest);
 });
+
+test('a comment opener inside fenced code does not hide later verification tasks', () => {
+  const body = '## Verification\n~~~html\n<!--\n~~~\n- [ ] Run smoke test\n<!-- ``` -->\n- [ ] Check logs';
+  assert.deepEqual(manualChecks(body), ['Run smoke test', 'Check logs']);
+});
+
+test('indented code is not a task, but an indented checkbox nested in a list is', () => {
+  assert.deepEqual(manualChecks('## Verification\n\n    - [ ] Example only'), []);
+  assert.deepEqual(manualChecks('## Verification\n1. Setup\n    - [ ] Nested step'), ['Nested step']);
+});
+
+test('a pass seen with incomplete check evidence is reported as unavailable', async () => {
+  const { requiredCheckEvidence } = await import('../src/review.ts');
+  const required = [{ name: 'Tests', appId: null }];
+  const partial: Review = { ...base, required, checks: [passing], evidenceSources: { checkRuns: true, commitStatuses: false } };
+  assert.deepEqual(requiredCheckEvidence(partial).map(item => item.state), ['Unavailable']);
+  assert.deepEqual(requiredCheckEvidence({ ...base, required, checks: [passing] }).map(item => item.state), ['Passed']);
+});
+
+test('classic strictness is read from the status-check protection endpoint', async () => {
+  const { loadReleaseRevision } = await import('../server/github.ts');
+  const revision = { sha, ref: 'feature' };
+  let protectionStatus = 200;
+  const client = new GitHub(async input => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith('/pulls/4')) return Response.json({ title: 'Feature', state: 'open', head: revision, base: { ref: 'main' } });
+    if (path.endsWith('/check-runs')) return Response.json({ check_runs: [] });
+    if (path.endsWith('/statuses')) return Response.json([]);
+    if (path.endsWith('/rules/branches/main')) return Response.json([]);
+    if (path.endsWith('/branches/main/protection/required_status_checks')) {
+      return protectionStatus === 200 ? Response.json({ strict: true, contexts: ['Build'] }) : Response.json({}, { status: protectionStatus });
+    }
+    assert.ok(path.endsWith('/branches/main'));
+    return Response.json({ protected: true, protection: { required_status_checks: { enforcement_level: 'everyone', contexts: ['Build'], checks: [] } } });
+  });
+  assert.equal((await loadReleaseRevision(client, 'owner/repo', 4)).branchCheckPolicy?.requireUpToDate, true);
+  protectionStatus = 403;
+  assert.equal((await loadReleaseRevision(client, 'owner/repo', 4)).branchCheckPolicy?.requireUpToDate, null);
+});

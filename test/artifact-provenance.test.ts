@@ -71,3 +71,20 @@ test('rejects malformed, unscoped, and non-GitHub provenance without trusting pr
     throw new ArtifactVerificationError('GitHub CLI attestation verification is unavailable.');
   }), /verification is unavailable/);
 });
+
+test('recorded-artifact verification keeps the attestation that matches the recorded workflow', async t => {
+  const work = await mkdtemp(join(tmpdir(), 'gitops-artifact-'));
+  t.after(() => rm(work, { recursive: true, force: true }));
+  const artifact = join(work, 'build.tgz');
+  await writeFile(artifact, body);
+  const recordedWorkflow = 'https://github.com/example/repo/.github/workflows/z.yml@refs/heads/main';
+  const other = provenance();
+  const recorded = provenance();
+  (recorded.verificationResult.signature.certificate as Record<string, unknown>).buildSignerURI = recordedWorkflow;
+  (other.verificationResult.signature.certificate as Record<string, unknown>).buildSignerURI =
+    'https://github.com/example/repo/.github/workflows/a.yml@refs/heads/main';
+  const run = async () => JSON.stringify([other, recorded]);
+  assert.match((await verifyGitHubArtifact(artifact, scope, undefined, run)).signerWorkflow, /a\.yml/);
+  const preferred = await verifyGitHubArtifact(artifact, scope, undefined, run, item => item.signerWorkflow === recordedWorkflow);
+  assert.equal(preferred.signerWorkflow, recordedWorkflow);
+});
