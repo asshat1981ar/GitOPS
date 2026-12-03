@@ -89,7 +89,8 @@ function visibleProse(body: string): string {
   const out: string[] = [];
   let fence: { char: string; length: number } | null = null;
   let inComment = false;
-  for (const line of body.split('\n')) {
+  // CRLF and lone CR are valid Markdown line endings; normalize so closing fences still match.
+  for (const line of body.replace(/\r\n?/g, '\n').split('\n')) {
     if (fence) {
       const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
       if (close && close[1][0] === fence.char && close[1].length >= fence.length) fence = null;
@@ -122,34 +123,50 @@ function visibleProse(body: string): string {
   return out.join('\n');
 }
 
+function leadingColumns(line: string): number {
+  let column = 0;
+  for (const char of line) {
+    if (char === ' ') column += 1;
+    else if (char === '\t') column += 4 - (column % 4);
+    else break;
+  }
+  return column;
+}
+
 export function manualChecks(body: string): string[] {
   let verificationLevel = 0;
   const items = new Set<string>();
-  // Track list context so a four-space indented checkbox nested in a list still counts,
-  // while the same line after a blank line outside a list is an indented code block.
-  let inList = false;
+  // Content columns of the open list items, innermost last. Indented code is measured from
+  // the innermost item's content column, so a checkbox nested in a list counts, while one
+  // indented four or more columns past that content after a blank line is a code block.
+  const listColumns: number[] = [];
   let inCode = false;
   let previousBlank = true;
   for (const line of visibleProse(body).split('\n')) {
     if (!line.trim()) { previousBlank = true; continue; }
     const wasBlank = previousBlank;
     previousBlank = false;
-    const indented = /^(?: {4}|\t)/.test(line);
-    inCode = indented && !inList && (inCode || wasBlank);
+    const indent = leadingColumns(line);
+    // After a blank line, a line indented less than an item's content leaves that item.
+    if (wasBlank) while (listColumns.length && listColumns[listColumns.length - 1] > indent) listColumns.pop();
+    const contentColumn = listColumns[listColumns.length - 1] ?? 0;
+    inCode = indent - contentColumn >= 4 && (inCode || wasBlank);
     if (inCode) continue;
-    const listItem = /^\s*(?:[-*+]|\d{1,9}[.)])\s/.test(line);
+    const listItem = /^[ \t]*([-*+]|\d{1,9}[.)])([ \t]+|$)/.exec(line);
     const heading = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
     if (heading) {
-      inList = false;
+      listColumns.length = 0;
       const level = heading[1].length;
       if (verificationLevel && level <= verificationLevel) verificationLevel = 0;
       if (/^(verification|test plan|validation|manual (?:checks|review)|not locally runnable)$/i.test(heading[2])) {
         verificationLevel ||= level;
       }
     } else if (listItem) {
-      inList = true;
-    } else if (wasBlank && !/^ {2}/.test(line)) {
-      inList = false;
+      while (listColumns.length && listColumns[listColumns.length - 1] > indent) listColumns.pop();
+      const markerEnd = indent + listItem[1].length;
+      const gap = leadingColumns(' '.repeat(markerEnd) + listItem[2]) - markerEnd;
+      // One to four spaces after the marker set the content column; more (or none) count as one.
+      listColumns.push(markerEnd + (gap >= 1 && gap <= 4 ? gap : 1));
     }
     const task = /^\s*[-*+]\s+\[ \]\s+(.+)$/.exec(line);
     if (verificationLevel && task) items.add(task[1].trim());
@@ -168,15 +185,18 @@ export function requiredCheckEvidence(review: Pick<Review, 'required' | 'checks'
   const coverage = review.evidenceSources.checkRuns && review.evidenceSources.commitStatuses;
   return (review.required ?? []).map(requirement => {
     const named = latestChecks.filter(check => check.name === requirement.name);
-    const matching = named.filter(check => requirement.appId === null || check.appId === requirement.appId);
-    const states = new Set(matching.map(check => check.state));
-    const unidentifiedSource = requirement.appId !== null && named.some(check => check.appId === undefined);
+    const bound = named.filter(check => requirement.appId === null || check.appId === requirement.appId);
+    // A same-name result with no app identity (a commit status, say) still gates the merge on
+    // GitHub, so it is evaluated with the app-bound check, never discarded before a pass.
+    const unidentified = requirement.appId === null ? [] : named.filter(check => check.appId === undefined);
+    const states = new Set([...bound, ...unidentified].map(check => check.state));
     const known = states.values().next().value;
     // A pass seen in one source cannot rule out a same-name failure in a source that was
     // unavailable, so report incomplete evidence instead of Passed. Known failures stay.
+    // An unidentified pass alone cannot satisfy an app-bound requirement either.
     const state = states.size > 1 ? 'Conflicting results'
-      : known === 'Passed' && !coverage ? 'Unavailable'
-      : known ?? (coverage && !unidentifiedSource ? 'Missing' : 'Unavailable');
+      : known === 'Passed' && (!coverage || !bound.length) ? 'Unavailable'
+      : known ?? (coverage ? 'Missing' : 'Unavailable');
     return { requirement, state };
   });
 }

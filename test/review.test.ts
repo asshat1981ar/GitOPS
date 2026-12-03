@@ -124,6 +124,17 @@ test('checks scoped to a GitHub App cannot be inferred from an unidentified matc
   assert.equal(evidence[0].state, 'Unavailable');
 });
 
+test('an app-bound pass does not hide a failing same-name status without app identity', async () => {
+  const { requiredCheckEvidence } = await import('../src/review.ts');
+  const required = [{ name: 'Tests', appId: 12 }];
+  const appCheck = { ...passing, appId: 12 };
+  const status = { ...passing, id: 2, source: 'GitHub status', state: 'Failed' };
+  assert.equal(requiredCheckEvidence({ ...base, required, checks: [appCheck, status] })[0].state, 'Conflicting results');
+  assert.equal(requiredCheckEvidence({ ...base, required, checks: [status] })[0].state, 'Failed');
+  assert.equal(requiredCheckEvidence({ ...base, required, checks: [appCheck, { ...status, state: 'Passed' }] })[0].state, 'Passed');
+  assert.match(handoff({ ...base, required, checks: [appCheck, status] }), /Required check Tests — Conflicting results/);
+});
+
 test('PR checks use the head repository for receipts and reject conflicting trailers', async () => {
   const { receiptScope, loadRevision } = await import('../server/github.ts');
   const id = 'c'.repeat(32);
@@ -280,9 +291,17 @@ test('a comment opener inside fenced code does not hide later verification tasks
   assert.deepEqual(manualChecks(body), ['Run smoke test', 'Check logs']);
 });
 
+test('CRLF line endings still close fences before verification tasks', () => {
+  assert.deepEqual(manualChecks('## Verification\r\n~~~text\r\nexample\r\n~~~\r\n- [ ] Run smoke test'), ['Run smoke test']);
+});
+
 test('indented code is not a task, but an indented checkbox nested in a list is', () => {
   assert.deepEqual(manualChecks('## Verification\n\n    - [ ] Example only'), []);
   assert.deepEqual(manualChecks('## Verification\n1. Setup\n    - [ ] Nested step'), ['Nested step']);
+  assert.deepEqual(manualChecks('## Verification\n- Setup\n\n      - [ ] Example only'), []);
+  assert.deepEqual(manualChecks('## Verification\n- Setup\n    - [ ] Nested'), ['Nested']);
+  assert.deepEqual(manualChecks('## Verification\n- Setup\n\n    - [ ] Nested after a blank line'), ['Nested after a blank line']);
+  assert.deepEqual(manualChecks('## Verification\n- Setup\n\n      code\n\n- [ ] Real task'), ['Real task']);
 });
 
 test('a pass seen with incomplete check evidence is reported as unavailable', async () => {
