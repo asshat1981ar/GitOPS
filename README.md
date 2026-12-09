@@ -30,5 +30,5 @@ MCP server that searches the official MCP Registry.
 
 - Work from the existing checkout. Create a Git worktree only if explicitly requested.
 - At task start, run `git status --short --branch` and `git ls-files` to identify the current product workflow from the tracked files.
-- If remote access is required, verify it read-only first: `GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code origin refs/heads/main`.
+- If remote access is required, verify it read-only first against the repository and ref the task requires — for smithery-registry-mcp, that is its `rewrite/official-mcp-registry` branch, not `main`: `GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code origin refs/heads/rewrite/official-mcp-registry`, run in that repository's checkout.
 - Verify live before asserting state. Report the exact blocker when something cannot be verified.
