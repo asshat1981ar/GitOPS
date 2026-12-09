@@ -10,7 +10,7 @@ Operating rules for agents working in the GitOPS environment.
 
 ## Remote access
 
-- If remote access is required, verify it with a read-only command before depending on it: `GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code origin refs/heads/main`.
+- If remote access is required, verify it with a read-only command against the target repository's configured remote and the ref the task requires, before depending on it: `GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code origin refs/heads/<required-ref>`, run in that repository's checkout. A successful check against the GitOPS checkout's origin proves nothing about a product repository.
 
 ## Cross-repository work
 
@@ -21,7 +21,7 @@ Operating rules for agents working in the GitOPS environment.
 
 ## Verification
 
-- Verify live before asserting state: a preview, a file read, or a summary is not proof.
+- Verify live before asserting state: a stale preview or summary is not proof. A current, live file read does establish file contents when that is what was requested.
 - Run the most direct check available and report what it actually showed.
 - When a check cannot run, say what is missing instead of claiming completion.
 
